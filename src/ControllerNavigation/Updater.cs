@@ -898,6 +898,8 @@ static class UpdateJob
     static async Task<int> Apply()
     {
         Installer.RemoveSetAside();
+        // Before the swap: past it, this process cannot load what the shortcut needs (Swap).
+        Installer.MakeShortcut(onlyWhenMissing: true);
         var installed = Installer.ExeVersion(AppInfo.InstalledExe);
         using var http = ReleaseFeed.Client(direct: true);
         using var cancel = new CancellationTokenSource(TimeSpan.FromMinutes(40));

@@ -2,7 +2,8 @@ namespace ControllerNavigation.Tests;
 
 // The install, update and input-helper rules that need no network, elevation or task: versions,
 // GitHub's redirects, releases/latest, when the quiet check is due, update.json, the updater's
-// resting state, the elevated starts' command lines and environment, the helper's frames.
+// resting state, the elevated starts' command lines and environment, the Start menu shortcut (in a
+// temp folder), the helper's frames.
 static class UpdateTests
 {
     public static void Run()
@@ -14,6 +15,7 @@ static class UpdateTests
         T.Group("Updates: state between checks", Resting);
         T.Group("Install: elevated command lines", CommandLines);
         T.Group("Install: clean environment", CleanEnvironment);
+        T.Group("Install: Start menu shortcut", Shortcut);
         T.Group("Input helper: frames", Frames);
     }
 
@@ -357,6 +359,37 @@ static class UpdateTests
         T.Equal(Elevation.TempDir, env["TEMP"], "TEMP in Program Files");
         T.Equal(win, env["SystemRoot"], "SystemRoot from Windows itself");
         T.Check(env.ContainsKey("OS"), "the machine's other variables kept");
+    }
+
+    static void Shortcut()
+    {
+        var dir = Directory.CreateTempSubdirectory("cn-shortcut").FullName;
+        try
+        {
+            var path = Path.Combine(dir, "App.lnk");
+            var exe = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+            Installer.WriteShortcut(path, exe);
+            dynamic shell = Activator.CreateInstance(
+                Type.GetTypeFromProgID("WScript.Shell", true)!
+            )!;
+            var link = shell.CreateShortcut(path);
+            T.Check(
+                string.Equals((string)link.TargetPath, exe, StringComparison.OrdinalIgnoreCase),
+                "starts the exe"
+            );
+            T.Check(
+                string.Equals(
+                    (string)link.WorkingDirectory,
+                    Environment.SystemDirectory,
+                    StringComparison.OrdinalIgnoreCase
+                ),
+                "in the exe's folder"
+            );
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
     }
 
     static void Frames()

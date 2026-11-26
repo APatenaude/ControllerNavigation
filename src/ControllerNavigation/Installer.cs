@@ -11,11 +11,12 @@ namespace ControllerNavigation;
 /// <summary>
 /// Install and uninstall (SPEC "Install and updates"), lifted from HTPC's SetupElevation and
 /// Install-Launcher.ps1. --install puts this exe in Program Files\ControllerNavigation, registers
-/// the \ControllerNavigation\ tasks (AppTasks) for the user who asked and starts the app through
-/// the Start task; --uninstall stops the app, removes the tasks and the folder and keeps the
-/// user's settings (%LOCALAPPDATA%). A copy run from anywhere else offers to install itself
-/// (OfferInstall). The elevated part runs only in the copy in Program Files: Windows elevates its
-/// own command processor, which copies this exe there and starts that copy (Elevation.Trampoline).
+/// the \ControllerNavigation\ tasks (AppTasks) for the user who asked, puts its shortcut in every
+/// account's Start menu and starts the app through the Start task; --uninstall stops the app,
+/// removes the tasks, the shortcut and the folder and keeps the user's settings (%LOCALAPPDATA%).
+/// A copy run from anywhere else offers to install itself (OfferInstall). The elevated part runs
+/// only in the copy in Program Files: Windows elevates its own command processor, which copies this
+/// exe there and starts that copy (Elevation.Trampoline).
 /// </summary>
 static class Installer
 {
@@ -284,6 +285,7 @@ static class Installer
             try
             {
                 AppTasks.Register(user.Name, user.Sid);
+                MakeShortcut(onlyWhenMissing: false);
                 RemoveSetAside();
                 Log.Info("Install: done");
                 return Ok;
@@ -350,6 +352,7 @@ static class Installer
         try
         {
             RunningCopies.Stop(everything: true);
+            RemoveShortcut();
             AppTasks.Delete();
             AppTasks.RemoveScripts();
             RemoveInstallDirLater();
@@ -415,6 +418,63 @@ static class Installer
                 Log.Info($"{Path.GetFileName(file)} is still in use; removed next time");
             }
         }
+    }
+
+    /// <summary>
+    /// Elevated: the app's shortcut in every account's Start menu, how Windows search finds it.
+    /// Install remakes it; the update job (onlyWhenMissing) adds it to a PC installed before there
+    /// was one. Logged; never throws.
+    /// </summary>
+    public static void MakeShortcut(bool onlyWhenMissing)
+    {
+        try
+        {
+            if (ShortcutPath() is not { } path)
+            {
+                Log.Warn("Windows has no Start menu folder for every account: no shortcut");
+                return;
+            }
+            if (onlyWhenMissing && File.Exists(path))
+                return;
+            WriteShortcut(path, AppInfo.InstalledExe);
+            Log.Info($"Start menu shortcut {path} made");
+        }
+        catch (Exception e)
+        {
+            Log.Warn($"The Start menu shortcut was not made ({e.Message})");
+        }
+    }
+
+    static void RemoveShortcut()
+    {
+        try
+        {
+            if (ShortcutPath() is { } path && File.Exists(path))
+            {
+                File.Delete(path);
+                Log.Info($"Start menu shortcut {path} removed");
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Log.Warn($"The Start menu shortcut was not removed ({e.Message})");
+        }
+    }
+
+    // Null without the folder: GetFolderPath's empty string would put the shortcut in the working directory.
+    static string? ShortcutPath() =>
+        Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms) is { Length: > 0 } dir
+            ? Path.Combine(dir, $"{AppInfo.Name}.lnk")
+            : null;
+
+    /// <summary>Writes a shortcut (.lnk) at path that starts exe in exe's folder (Windows Script Host's COM object).</summary>
+    public static void WriteShortcut(string path, string exe)
+    {
+        dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell", true)!)!;
+        var link = shell.CreateShortcut(path);
+        link.TargetPath = exe;
+        link.WorkingDirectory = Path.GetDirectoryName(exe);
+        link.Save();
     }
 
     /// <summary>An exe's file version as major.minor.build; null when there is no such file.</summary>

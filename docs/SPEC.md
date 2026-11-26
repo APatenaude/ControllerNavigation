@@ -313,7 +313,9 @@ relies on the built-in defaults).
   version and SHA-256. This folder is not a git repo yet.
 - Running it on a new PC installs it: one admin prompt copies it to
   `C:\Program Files\ControllerNavigation`, registers the admin-window helper task, the update task and
-  the sign-in start. Nothing in the code is specific to this PC or to one controller.
+  the sign-in start, and puts a shortcut in every account's Start menu, so Windows search finds the
+  app after it was exited (an update adds the shortcut when it is missing; uninstall removes it).
+  Nothing in the code is specific to this PC or to one controller.
 - **Auto-update** (HTPC's rules, `UpdateRules.cs`): a quiet check every ~20 h, retried after an hour
   when offline. It reads where `github.com/<repo>/releases/latest` redirects (no GitHub API, so no rate
   limit) and follows redirects only to the repo itself or `*.githubusercontent.com`. Stable releases
