@@ -37,6 +37,7 @@ sealed class TrayApp : ApplicationContext, ISettingsHost, IMenuHost
     readonly RegisteredWaitHandle showWait,
         exitWait;
     SettingsForm? settingsForm;
+    string? notifiedUpdate; // the release the notification on screen offers to install (null: none)
     volatile bool paused,
         locked;
     string? shownState;
@@ -84,6 +85,16 @@ sealed class TrayApp : ApplicationContext, ISettingsHost, IMenuHost
                 OpenMenu();
         };
         icon.DoubleClick += (_, _) => ShowSettings();
+        icon.BalloonTipClicked += (_, _) =>
+        {
+            if (notifiedUpdate is not null)
+                updater.InstallNow();
+            notifiedUpdate = null;
+        };
+        icon.BalloonTipClosed += (_, _) => notifiedUpdate = null;
+        updater.UpdateFound += version => ui.Post(_ => NotifyUpdate(version), null);
+        if (updater.JustUpdatedFrom is { } from)
+            ui.Post(_ => NotifyUpdated(from), null);
         stateTimer.Tick += (_, _) => ShowState();
         stateTimer.Start();
 
@@ -324,6 +335,37 @@ sealed class TrayApp : ApplicationContext, ISettingsHost, IMenuHost
 
     [DllImport("user32.dll")]
     static extern bool AttachThreadInput(uint attach, uint to, bool on);
+
+    /// <summary>
+    /// The update notification (a Windows notification from the tray icon): a newer release is out;
+    /// a click installs it now (Updater.InstallNow). Without the click it installs once the pad has
+    /// rested, as before, or waits for Check now when auto-update is off.
+    /// </summary>
+    void NotifyUpdate(string version)
+    {
+        notifiedUpdate = version;
+        var then = store.Current.AutoUpdate
+            ? $"Click to install it now. Otherwise it installs once the controller has rested for {UpdateIdle.TotalMinutes:0} minutes."
+            : "Click to install it now (automatic updates are off).";
+        icon.ShowBalloonTip(
+            10_000,
+            $"{AppInfo.Name} {version} is available",
+            $"You have {AppInfo.Version}. {then}",
+            ToolTipIcon.Info
+        );
+    }
+
+    /// <summary>The first start after an update says so once.</summary>
+    void NotifyUpdated(string from)
+    {
+        notifiedUpdate = null;
+        icon.ShowBalloonTip(
+            5_000,
+            $"{AppInfo.Name} updated to {AppInfo.Version}",
+            $"Updated from {from}.",
+            ToolTipIcon.Info
+        );
+    }
 
     /// <summary>The icon and its tooltip: paused, no controller, mouse (the app in front gets it, and why), or left alone (and why).</summary>
     void ShowState()

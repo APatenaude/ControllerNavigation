@@ -178,6 +178,14 @@ static class UpdateRules
     }
 
     /// <summary>
+    /// Whether to tell the user about latest (the update notification): it is newer than this copy
+    /// and not the version they were last told about, so each release is announced once, not at
+    /// every check or start.
+    /// </summary>
+    public static bool ShouldNotify(string? latest, string? current, string? notified) =>
+        IsNewer(latest, current) && latest != notified;
+
+    /// <summary>
     /// The updater's state between checks and installs: notInstalled (not the copy in Program
     /// Files: nothing to update), off (auto-update off), waitingIdle (a newer release, applied once
     /// the pad rests), failed (the newer release's install failed in this run, or the last check
@@ -411,6 +419,9 @@ sealed class UpdateSaved
 
     /// <summary>The version the update job was last started for, until this app learns how it went.</summary>
     public string? InstallingVersion { get; set; }
+
+    /// <summary>The newest release the user was told about (the update notification): each one once.</summary>
+    public string? NotifiedVersion { get; set; }
 }
 
 /// <summary>
@@ -492,6 +503,16 @@ sealed class Updater : IDisposable
     /// <summary>The status changed. Any thread.</summary>
     public event Action? Changed;
 
+    /// <summary>
+    /// A newer release to tell the user about, once per version (UpdateRules.ShouldNotify): its
+    /// version. Raised when it waits for the pad to rest, or when auto-update is off; not when
+    /// the update starts right away (the app restarts, and JustUpdatedFrom says so then). Any thread.
+    /// </summary>
+    public event Action<string>? UpdateFound;
+
+    /// <summary>This is the first run since an update: the version it replaced, else null.</summary>
+    public string? JustUpdatedFrom { get; private set; }
+
     /// <summary>Starts the timer: the quiet check when due, a newer release applied once the pad rests.</summary>
     public void Start()
     {
@@ -514,6 +535,33 @@ sealed class Updater : IDisposable
 
     /// <summary>Checks now, whatever the schedule, and applies a newer release once the pad rests (if auto-update is on and this copy is installed). Never throws.</summary>
     public Task CheckNowAsync() => CheckAsync(asked: true);
+
+    /// <summary>
+    /// Installs the newest release found now, without waiting for the pad to rest, auto-update on or
+    /// off: the user asked (a click on the update notification). Nothing when this copy is not the
+    /// installed one, nothing newer is known, or a check or install is running. Never throws.
+    /// </summary>
+    public void InstallNow()
+    {
+        try
+        {
+            string? latest;
+            lock (gate)
+            {
+                if (disposed || checking || installing || !installed)
+                    return;
+                latest = saved.Latest;
+                if (!UpdateRules.IsNewer(latest, AppInfo.Version))
+                    return;
+            }
+            Log.Info($"Updates: installing {latest} now (asked from the notification)");
+            StartInstall(latest!);
+        }
+        catch (Exception e)
+        {
+            Log.Error("Updates: install now", e);
+        }
+    }
 
     public void Dispose()
     {
@@ -658,9 +706,37 @@ sealed class Updater : IDisposable
             };
         }
         if (state == WaitingIdle && padIdle())
+        {
             StartInstall(latest!);
-        else
-            Set(state, message);
+            return;
+        }
+        Set(state, message);
+        if (state is WaitingIdle or Off)
+            Announce(latest);
+    }
+
+    // The update notification, once per release (UpdateRules.ShouldNotify).
+    void Announce(string? latest)
+    {
+        lock (gate)
+        {
+            if (
+                disposed
+                || !UpdateRules.ShouldNotify(latest, AppInfo.Version, saved.NotifiedVersion)
+            )
+                return;
+            saved.NotifiedVersion = latest;
+        }
+        Save();
+        Log.Info($"Updates: told the user {latest} is out");
+        try
+        {
+            UpdateFound?.Invoke(latest!);
+        }
+        catch (Exception e)
+        {
+            Log.Error("Updates: an UpdateFound handler", e);
+        }
     }
 
     void StartInstall(string version)
@@ -777,7 +853,7 @@ sealed class Updater : IDisposable
             return;
         if (UpdateRules.IsNewer(AppInfo.Version, saved.RanVersion))
         {
-            saved.UpdatedFrom = saved.RanVersion;
+            saved.UpdatedFrom = JustUpdatedFrom = saved.RanVersion;
             saved.UpdatedUtc = DateTime.UtcNow;
             Log.Info($"Updates: updated from {saved.RanVersion} to {AppInfo.Version}");
         }

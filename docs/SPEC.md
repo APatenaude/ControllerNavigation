@@ -324,6 +324,10 @@ relies on the built-in defaults).
   elevated scheduled task registered at install. It downloads the release exe, checks its SHA-256
   against `update.json`, swaps the exe and restarts the app. It waits until the pad has been idle for a
   few minutes, so it never restarts in the middle of a drag or a layer-2 hold.
+- A newer release shows a Windows notification once per version ("Controller Navigation x.y.z is
+  available"); a click installs it right away, without waiting for the pad to rest, auto-update on or
+  off. Not shown when the update starts at once (the pad already rests): the first start after an
+  update shows "updated to x.y.z" instead.
 - Settings: auto-update on/off (on by default), "Check now", the current version. The tray tooltip
   shows when an update was installed.
 - Integrity rests on TLS plus the SHA-256 from the same release. A compromised GitHub account could

@@ -237,6 +237,20 @@ static class UpdateTests
             UpdateRules.RestingState(true, true, false, false, false),
             "nothing newer: up to date"
         );
+        T.Check(
+            UpdateRules.ShouldNotify("0.5.0", "0.4.0", null)
+                && UpdateRules.ShouldNotify("0.6.0", "0.4.0", "0.5.0"),
+            "a newer release not announced yet: notify"
+        );
+        T.Check(
+            !UpdateRules.ShouldNotify("0.5.0", "0.4.0", "0.5.0"),
+            "the release already announced: not again"
+        );
+        T.Check(
+            !UpdateRules.ShouldNotify("0.4.0", "0.4.0", null)
+                && !UpdateRules.ShouldNotify(null, "0.4.0", null),
+            "nothing newer: no notification"
+        );
     }
 
     static void CommandLines()
