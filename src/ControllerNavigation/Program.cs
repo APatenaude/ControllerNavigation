@@ -13,8 +13,8 @@ static class Program
 
     /// <summary>
     /// Modes: no argument, the tray app; --install / --uninstall (Installer); --input-helper, the
-    /// elevated helper for admin windows (InputHelper); --apply-update, the elevated update job
-    /// (UpdateJob).
+    /// elevated helper for admin windows (InputHelper); --secure-input-helper, the SYSTEM helper for
+    /// the secure desktop (SecureInput); --apply-update, the elevated update job (UpdateJob).
     /// </summary>
     [STAThread]
     static int Main(string[] args)
@@ -25,6 +25,8 @@ static class Program
                 return Installer.Run(args);
             case "--input-helper":
                 return InputHelper.Run();
+            case "--secure-input-helper":
+                return SecureInput.Run(args);
             case "--apply-update":
                 return UpdateJob.Run(args);
         }

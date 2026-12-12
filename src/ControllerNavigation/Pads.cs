@@ -85,6 +85,9 @@ sealed unsafe class PadReader : IDisposable
     public IReadOnlyList<PadInfo> Connected => connected;
     volatile IReadOnlyList<PadInfo> connected = Array.Empty<PadInfo>();
 
+    /// <summary>An enabled, non-virtual gamepad is connected: the secure-desktop helper is worth starting (SecureDesktopWatch).</summary>
+    public bool HasPhysicalPad => connected.Any(p => p.Enabled && !p.Virtual && p.Mapped);
+
     /// <summary>The enabled pads merged, as last polled.</summary>
     public PadLive Live => live.Value;
     volatile StrongBox<PadLive> live = new(default);

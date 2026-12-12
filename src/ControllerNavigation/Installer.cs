@@ -1088,6 +1088,7 @@ static class AppTasks
 {
     public const string Input = "Input",
         Update = "Update",
+        SecureInput = "SecureInput",
         Start = "Start";
 
     const string FolderName = "ControllerNavigation";
@@ -1141,6 +1142,31 @@ static class AppTasks
             task.Settings.ExecutionTimeLimit = limit;
             Save(folder, name, task, sddl);
         }
+
+        // The secure-desktop helper runs as LocalSystem (nothing else may inject into the UAC prompt
+        // or the lock screen); the user may run it, since its SYSTEM worker takes a fixed map, not
+        // anything the user controls (SecureInput).
+        var secureScript = WriteScript("secure-input.cmd", "--secure-input-helper");
+        var secureArguments = $"--headless {cmd} /d /e:on /v:off /c {secureScript}";
+        if (secureArguments.Contains('"') || secureScript.Contains(' ') || cmd.Contains(' '))
+            throw new InvalidOperationException(
+                $"a space in {secureScript} or {cmd}: the task's command line cannot be made without quotes"
+            );
+        var secure = Definition(
+            service,
+            "S-1-5-18",
+            conhost,
+            secureArguments,
+            sys,
+            "controller input on the secure desktop (UAC prompt, lock screen)",
+            elevated: true,
+            system: true
+        );
+        secure.Settings.MultipleInstances = 2; // TASK_INSTANCES_IGNORE_NEW
+        secure.Settings.Hidden = true;
+        secure.Settings.ExecutionTimeLimit = "PT0S"; // runs while the lock screen is up, however long
+        Save(folder, SecureInput, secure, sddl, logonType: 5, account: "SYSTEM");
+
         var start = Definition(
             service,
             userName,
@@ -1164,14 +1190,17 @@ static class AppTasks
         string arguments,
         string workingDir,
         string description,
-        bool elevated
+        bool elevated,
+        bool system = false
     )
     {
         var task = service.NewTask(0);
         task.RegistrationInfo.Author = AppInfo.Name;
         task.RegistrationInfo.Description = $"{AppInfo.Name}: {description}";
         task.Principal.UserId = userName;
-        task.Principal.LogonType = 3; // TASK_LOGON_INTERACTIVE_TOKEN: in the user's session, while signed in
+        // SYSTEM runs in session 0 and hops into the user's session itself (SecureInput); the others
+        // take the user's own interactive token, so they land in that session.
+        task.Principal.LogonType = system ? 5 : 3; // TASK_LOGON_SERVICE_ACCOUNT, TASK_LOGON_INTERACTIVE_TOKEN
         task.Principal.RunLevel = elevated ? 1 : 0; // TASK_RUNLEVEL_HIGHEST, TASK_RUNLEVEL_LUA
         task.Settings.DisallowStartIfOnBatteries = false;
         task.Settings.StopIfGoingOnBatteries = false;
@@ -1184,15 +1213,22 @@ static class AppTasks
         return task;
     }
 
-    static void Save(dynamic folder, string name, dynamic task, string sddl)
+    static void Save(
+        dynamic folder,
+        string name,
+        dynamic task,
+        string sddl,
+        int logonType = 3, /* TASK_LOGON_INTERACTIVE_TOKEN */
+        string? account = null
+    )
     {
         var registered = folder.RegisterTaskDefinition(
             name,
             task,
             6, /* TASK_CREATE_OR_UPDATE */
+            account,
             null,
-            null,
-            3, /* TASK_LOGON_INTERACTIVE_TOKEN */
+            logonType,
             null
         );
         registered.SetSecurityDescriptor(sddl, 0);
@@ -1298,7 +1334,7 @@ static class AppTasks
             Log.Info($"No \\{FolderName} task folder");
             return;
         }
-        foreach (var name in new[] { Input, Update, Start })
+        foreach (var name in new[] { Input, Update, SecureInput, Start })
             try
             {
                 folder.DeleteTask(name, 0);

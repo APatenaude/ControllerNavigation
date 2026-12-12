@@ -27,6 +27,7 @@ sealed class TrayApp : ApplicationContext, ISettingsHost, IMenuHost
     readonly Engine engine;
     readonly PadReader pads;
     readonly ElevatedInput elevated = new();
+    readonly SecureDesktopWatch secure;
     readonly Updater updater;
     readonly NotifyIcon icon;
     readonly TrayIcons icons = new();
@@ -60,6 +61,7 @@ sealed class TrayApp : ApplicationContext, ISettingsHost, IMenuHost
         pads.Changed += RaiseChanged;
         pads.Changed += detector.DevicesChanged;
         Input.ElevatedSink = elevated.TrySend;
+        secure = new SecureDesktopWatch(() => pads.HasPhysicalPad);
         var started = Environment.TickCount64;
         updater = new Updater(
             padIdle: () =>
@@ -119,6 +121,7 @@ sealed class TrayApp : ApplicationContext, ISettingsHost, IMenuHost
 
         SystemEvents.SessionSwitch += OnSessionSwitch;
         pads.Start();
+        secure.Start();
         updater.Start();
         ShowState();
     }
@@ -364,6 +367,7 @@ sealed class TrayApp : ApplicationContext, ISettingsHost, IMenuHost
         showWait.Unregister(null);
         exitWait.Unregister(null);
         settingsForm?.Close();
+        secure.Dispose();
         pads.Dispose();
         updater.Dispose();
         runner.Dispose();

@@ -341,7 +341,30 @@ Supported the HTPC way: Windows blocks injected input into elevated windows, so 
   pointing at a user-writable exe would be a UAC bypass.
 - Layer-2 window actions on an elevated window may be refused by Windows (UIPI); if so they go
   through the helper too. To check while building.
-- The UAC prompt and the sign-in screen (secure desktop) stay out of reach by design.
+
+## Secure desktop (UAC prompt, lock screen)
+
+The consent prompt and the lock screen are a separate desktop (Winlogon) that Windows switches input
+to; only a process at System integrity may inject there, so neither the tray app nor the admin-window
+helper can. A second helper reaches it (`SecureInput`, lifted in spirit from the admin-window one):
+
+- A third scheduled task runs the installed exe as **LocalSystem** on demand, so it starts in session
+  0. It duplicates its own token into the signed-in console session and relaunches itself on
+  `WinSta0\Winlogon` (`--secure-input-helper child`). The same trust check as every elevated mode:
+  it refuses unless it is the exe in Program Files, started clean (`Elevation.Enter`).
+- The worker reads **physical** pads itself with SDL and applies a **fixed** map, never the user's own
+  and never input piped from a user process: a program running as the user must not be able to approve
+  its own elevation. Virtual pads (Steam Input's, ViGEmBus) are ignored for the same reason. Map:
+  left stick = pointer, A = click, B = Escape, d-pad = arrows, Y = Enter, X = Backspace, Start = Tab.
+- The tray app starts the task when it sees the secure desktop appear (`SecureDesktopWatch`, the input
+  desktop is no longer `Default`). The worker follows the input desktop and drops itself a few seconds
+  after the secure desktop goes away, so it lives no longer than the prompt or the lock.
+- Covered: the UAC prompt and the lock screen (you lock while signed in). **Not** covered: the
+  pre-sign-in screen on a fresh boot, before any session exists (would need an always-on boot service;
+  moot with autologon).
+- Unverified until tested on a current build: whether SDL reads a pad from a SYSTEM process on the
+  Winlogon desktop, and whether Windows' recent secure-desktop hardening still delivers `SendInput`
+  there. Both are logged to `logs\secure-input*.log`.
 
 ## Setup notes (this PC)
 
