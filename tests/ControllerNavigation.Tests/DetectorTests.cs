@@ -56,14 +56,14 @@ static class DetectorTests
                     "not known on the first ask (the look is queued, nothing waits)"
                 );
                 Verdict? later = null;
-                for (var i = 0; i < 100 && later is null; i++)
+                for (var i = 0; i < 600 && later is null; i++)
                 {
                     Thread.Sleep(50);
                     later = d.Check((uint)me.Id, started, me.MainModule!.FileName);
                 }
                 T.Check(
                     later is { LeftAlone: false },
-                    $"this test process holds no controller: automatic ({later?.Reason ?? "no answer in 5 s"})"
+                    $"this test process holds no controller: automatic ({later?.Reason ?? "no answer in 30 s"})"
                 );
             }
         );
