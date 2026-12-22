@@ -56,3 +56,7 @@ before reinventing input, elevation or update code.
   program could approve its own elevation. SDL hints set in `PadReader.StartSdl` are set there too.
 - Release: set the version in `Directory.Build.props`, then push the tag `v<version>`. Installed copies
   update themselves to whatever is published, unsigned.
+- Settings windows are plain, light, native WinForms with standard controls: one small page with the frequent settings, the
+  rest in small dialogs. No web page, no dark mode, no window full of tabs. The controller menu is the opposite: dark, roomy, with icons,
+  polished. The on-screen keyboard stays HTPC's web component.
+- Avoid many ComboBoxes with items in one dialog (about 50 ms each on .NET 10): use a button that opens a shared menu.
