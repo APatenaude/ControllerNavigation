@@ -310,7 +310,7 @@ relies on the built-in defaults).
 
 - A GitHub repo with a release workflow (HTPC's `.github/workflows/release.yml` as the model) publishes
   **one self-contained exe** (.NET included, nothing to install first) plus an `update.json` with its
-  version and SHA-256. This folder is not a git repo yet.
+  version and SHA-256.
 - Running it on a new PC installs it: one admin prompt copies it to
   `C:\Program Files\ControllerNavigation`, registers the admin-window helper task, the update task and
   the sign-in start, and puts a shortcut in every account's Start menu, so Windows search finds the
