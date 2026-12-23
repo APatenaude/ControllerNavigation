@@ -51,11 +51,15 @@ static class WebUi
 
     /// <summary>
     /// Locks a view down to the embedded pages and serves them: no dev tools, no menus, no new
-    /// windows, no navigation away from Origin, every permission request denied. onBrowserGone runs
-    /// (UI thread) when WebView2's browser process dies and the view cannot be used any more; a
-    /// renderer that crashes or hangs is reloaded (three times a minute at most).
+    /// windows, no navigation away from Origin, every permission request denied. Discard a broken
+    /// view even when hidden so the next R3 starts with a fresh rendering surface.
     /// </summary>
-    public static void Attach(CoreWebView2 core, string who, Action<string> onBrowserGone)
+    public static void Attach(
+        CoreWebView2 core,
+        string who,
+        Action<string> onFailure,
+        Action onReload
+    )
     {
         var s = core.Settings;
         s.AreDevToolsEnabled = false;
@@ -91,9 +95,13 @@ static class WebUi
             Log.Error(
                 $"{who}: WebView2 process failed: {e.ProcessFailedKind} ({e.Reason}, exit code {e.ExitCode})"
             );
-            if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited)
+            if (
+                e.ProcessFailedKind
+                is CoreWebView2ProcessFailedKind.BrowserProcessExited
+                    or CoreWebView2ProcessFailedKind.GpuProcessExited
+            )
             {
-                onBrowserGone(e.ProcessFailedKind.ToString());
+                onFailure(e.ProcessFailedKind.ToString());
                 return;
             }
             if (
@@ -109,9 +117,12 @@ static class WebUi
             while (failures.Count > 0 && now - failures.Peek() > 60_000)
                 failures.Dequeue();
             if (failures.Count <= 3)
+            {
+                onReload();
                 core.Reload();
+            }
             else
-                onBrowserGone("the page keeps crashing");
+                onFailure("the page keeps crashing");
         };
     }
 

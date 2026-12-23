@@ -390,6 +390,13 @@ sealed class ForegroundTracker
         return text.ToString();
     }
 
+    internal static bool IsCloaked(IntPtr window)
+    {
+        const int DWMWA_CLOAKED = 14;
+        return DwmGetWindowAttribute(window, DWMWA_CLOAKED, out var cloaked, sizeof(int)) == 0
+            && cloaked != 0;
+    }
+
     /// <summary>
     /// The apps with a window on screen (visible, not cloaked on another virtual desktop, not a tool
     /// window, with a title), one entry per exe, this tool left out. Any thread.
@@ -398,8 +405,7 @@ sealed class ForegroundTracker
     {
         const uint GW_OWNER = 4;
         const int GWL_EXSTYLE = -20,
-            WS_EX_TOOLWINDOW = 0x80,
-            DWMWA_CLOAKED = 14;
+            WS_EX_TOOLWINDOW = 0x80;
         var apps = new Dictionary<string, RunningApp>(StringComparer.OrdinalIgnoreCase);
         EnumWindows(
             (w, _) =>
@@ -410,10 +416,7 @@ sealed class ForegroundTracker
                     || (GetWindowLong(w, GWL_EXSTYLE) & WS_EX_TOOLWINDOW) != 0
                 )
                     return true;
-                if (
-                    DwmGetWindowAttribute(w, DWMWA_CLOAKED, out var cloaked, sizeof(int)) == 0
-                    && cloaked != 0
-                )
+                if (IsCloaked(w))
                     return true;
                 var title = TitleOf(w);
                 if (title.Length == 0)

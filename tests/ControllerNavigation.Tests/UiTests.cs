@@ -23,6 +23,53 @@ static class UiTests
     public static void Run()
     {
         T.Group(
+            "UI: keyboard display change and missing page",
+            () =>
+            {
+                Exception? error = null;
+                var thread = new Thread(() =>
+                {
+                    try
+                    {
+                        // Leave WebView2 unstarted to reproduce an opening that never draws a frame.
+                        using var keyboard = new KeyboardForm { Opacity = 0 };
+                        Exception? failure = null;
+                        keyboard.Failed += e => failure = e;
+                        keyboard.Open();
+                        keyboard.Width = 160;
+                        var deadline = Environment.TickCount64 + 30_000;
+                        while (failure is null && Environment.TickCount64 < deadline)
+                        {
+                            Application.DoEvents();
+                            Thread.Sleep(10);
+                        }
+                        T.Check(
+                            Screen.AllScreens.Any(screen =>
+                                keyboard.Left == screen.Bounds.Left
+                                && keyboard.Width == screen.Bounds.Width
+                                && keyboard.Bottom == screen.Bounds.Bottom
+                            ),
+                            "returns to the display without a pad press"
+                        );
+                        T.Check(
+                            failure is TimeoutException,
+                            "a missing frame ends keyboard capture"
+                        );
+                    }
+                    catch (Exception e)
+                    {
+                        error = e;
+                    }
+                });
+                thread.SetApartmentState(ApartmentState.STA);
+                thread.Start();
+                thread.Join();
+                if (error is not null)
+                    throw error;
+            }
+        );
+
+        T.Group(
             "UI: checks",
             () =>
             {

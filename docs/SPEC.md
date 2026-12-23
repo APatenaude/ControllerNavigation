@@ -179,6 +179,11 @@ View, and there is no setting to turn that off (9 Nov 2026).
 The on-screen keyboard closes as soon as a window that does not get the mouse comes forward, otherwise the pad
 would type into the game behind it. It also closes on pause and on session lock.
 
+The keyboard follows the foreground window as displays reconnect. A display change while hidden
+or a WebView2 graphics crash makes the next opening start fresh. R3 and B still cancel while the
+page starts. Other keyboard presses are ignored until the first frame. If the page
+does not confirm a frame within five seconds, the pointer comes back.
+
 On-screen keyboard pages (HTPC's, extended on 9 Nov 2026 at the owner's request):
 
 - letters, symbols, and **Keys**: Esc, Tab, Enter, Backspace, Delete, Insert, Home, End, PageUp,

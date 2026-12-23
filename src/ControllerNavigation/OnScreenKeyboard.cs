@@ -1,6 +1,5 @@
 using System.Runtime.InteropServices;
 using System.Text.Json;
-using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
 namespace ControllerNavigation;
@@ -51,7 +50,14 @@ sealed class OnScreenKeyboard : IKeyboardSurface, IDisposable
             return;
         }
         if (ButtonName(control, repeat) is { } button)
-            ui.Post(_ => form?.Press(button), null);
+            ui.Post(
+                _ =>
+                {
+                    if (isOpen)
+                        form?.Press(button);
+                },
+                null
+            );
     }
 
     public void Dispose()
@@ -93,23 +99,32 @@ sealed class OnScreenKeyboard : IKeyboardSurface, IDisposable
     {
         try
         {
+            ReleaseModifiers();
+            if (form is { IsDisposed: false } cached && cached.NeedsReplacement)
+            {
+                Log.Info("Keyboard: rebuilding after display change or cloaking");
+                cached.Dispose();
+            }
             if (form is null or { IsDisposed: true })
             {
-                form = new KeyboardForm();
-                form.Message += OnPageMessage;
-                form.Failed += OnFailed;
-                form.PageReset += ReleaseModifiers;
-                _ = form.StartAsync();
+                var created = form = new KeyboardForm();
+                created.Message += OnPageMessage;
+                created.Failed += e =>
+                {
+                    if (form == created && !created.IsDisposed)
+                        OnFailed(e);
+                };
+                created.PageReset += ReleaseModifiers;
+                created.Open();
+                _ = created.StartAsync();
             }
-            ReleaseModifiers(); // the page opens with every modifier off
-            isOpen = true;
-            form.Open();
-            Log.Info("Keyboard opened");
+            else
+                form.Open();
+            isOpen = form is { Visible: true };
         }
         catch (Exception e)
         {
-            isOpen = false;
-            Log.Error("On-screen keyboard could not open", e);
+            OnFailed(e);
         }
     }
 
@@ -119,7 +134,7 @@ sealed class OnScreenKeyboard : IKeyboardSurface, IDisposable
         ReleaseModifiers();
         if (form is { Visible: true } f)
         {
-            f.Hide();
+            f.Dismiss();
             Log.Info("Keyboard closed");
         }
     }
@@ -237,7 +252,7 @@ sealed class OnScreenKeyboard : IKeyboardSurface, IDisposable
         isOpen = false;
         ReleaseModifiers();
         var missing = WebUi.IsRuntimeMissing(e);
-        Log.Error("On-screen keyboard: WebView2 did not start", e);
+        Log.Error("On-screen keyboard unavailable", e);
         form?.Dispose();
         form = null;
         if (!missing || runtimeMissingShown)
@@ -262,6 +277,7 @@ sealed class KeyboardForm : Form
     const int WS_EX_TOPMOST = 0x8,
         WS_EX_TOOLWINDOW = 0x80,
         WS_EX_NOACTIVATE = 0x08000000,
+        WM_DISPLAYCHANGE = 0x7E,
         WM_MOUSEACTIVATE = 0x21,
         MA_NOACTIVATE = 3;
     const int HeightOf1080 = 440;
@@ -270,9 +286,26 @@ sealed class KeyboardForm : Form
     [DllImport("user32.dll")]
     static extern IntPtr GetForegroundWindow();
 
+    [DllImport("user32.dll", SetLastError = true)]
+    static extern bool SetWindowPos(
+        IntPtr window,
+        IntPtr after,
+        int x,
+        int y,
+        int w,
+        int h,
+        uint flags
+    );
+
     readonly WebView2 web = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Back };
-    readonly List<object> waiting = new(); // posted before the page said it was ready
+    readonly System.Windows.Forms.Timer watch = new() { Interval = 250 };
+    bool displayChanged;
     bool ready;
+    bool presented;
+    int opening;
+    long started;
+
+    public bool NeedsReplacement => displayChanged || ForegroundTracker.IsCloaked(Handle);
 
     /// <summary>A message from the page (type, combo, close). UI thread.</summary>
     public event Action<JsonElement>? Message;
@@ -291,6 +324,21 @@ sealed class KeyboardForm : Form
         ShowInTaskbar = false;
         BackColor = Back;
         Controls.Add(web);
+        watch.Tick += (_, _) => CheckWindow();
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+            watch.Dispose();
+        base.Dispose(disposing);
+    }
+
+    public void Dismiss()
+    {
+        watch.Stop();
+        presented = false;
+        Hide();
     }
 
     protected override bool ShowWithoutActivation => true;
@@ -307,6 +355,8 @@ sealed class KeyboardForm : Form
 
     protected override void WndProc(ref Message m)
     {
+        if (m.Msg == WM_DISPLAYCHANGE)
+            displayChanged = true;
         if (m.Msg == WM_MOUSEACTIVATE)
         {
             m.Result = MA_NOACTIVATE;
@@ -327,30 +377,58 @@ sealed class KeyboardForm : Form
     {
         try
         {
-            _ = Handle; // WebView2 needs the window to exist; it stays hidden until opened
-            await web.EnsureCoreWebView2Async(await WebUi.GetEnvironmentAsync());
+            var environment = await WebUi.GetEnvironmentAsync();
+            if (IsDisposed)
+                return;
+            await web.EnsureCoreWebView2Async(environment);
+            if (IsDisposed)
+                return;
             var core = web.CoreWebView2;
             WebUi.Attach(
                 core,
                 "Keyboard",
-                why => Failed?.Invoke(new InvalidOperationException(why))
+                why => Failed?.Invoke(new InvalidOperationException(why)),
+                () =>
+                {
+                    if (IsDisposed)
+                        return;
+                    PageReset?.Invoke();
+                    ready = false;
+                    AwaitFrame();
+                }
             );
             core.WebMessageReceived += (_, e) =>
             {
-                if (WebUi.Read(e, "Keyboard") is not { } m)
+                if (IsDisposed || WebUi.Read(e, "Keyboard") is not { } m)
                     return;
                 if (WebUi.Str(m, "type") == "ready")
                 {
-                    // A second "ready": the page was reloaded (a renderer crash) and shows no modifier held.
+                    // A reloaded page shows no modifier held.
                     if (ready)
                         PageReset?.Invoke();
                     ready = true;
-                    foreach (var queued in waiting)
-                        WebUi.Post(core, queued);
-                    waiting.Clear();
+                    if (Visible)
+                        ShowPage();
                     return;
                 }
-                Message?.Invoke(m);
+                if (WebUi.Str(m, "type") == "shown")
+                {
+                    if (
+                        Visible
+                        && ready
+                        && m.TryGetProperty("opening", out var id)
+                        && id.ValueKind == JsonValueKind.Number
+                        && id.TryGetInt32(out var value)
+                        && value == opening
+                    )
+                    {
+                        presented = true;
+                        Log.Info($"Keyboard opened at {Bounds}");
+                    }
+                    return;
+                }
+                if (presented && Visible)
+                    Message?.Invoke(m);
             };
             core.Navigate(WebUi.Origin + "/keyboard.html");
         }
@@ -363,26 +441,85 @@ sealed class KeyboardForm : Form
     /// <summary>Puts the band on the screen the app in front is on and shows it without taking the focus.</summary>
     public void Open()
     {
+        if (WindowState == FormWindowState.Minimized)
+            WindowState = FormWindowState.Normal;
         Fit();
-        Post(new { type = "open" });
+        presented = false;
+        started = Environment.TickCount64;
         if (!Visible)
             Show();
+        Raise();
+        watch.Start();
+        if (ready)
+            ShowPage();
     }
 
-    /// <summary>A button press for the page ("up", "a", "lt", ...).</summary>
+    void Raise()
+    {
+        const uint SWP_NOSIZE = 1,
+            SWP_NOMOVE = 2,
+            SWP_NOACTIVATE = 0x10;
+        if (
+            !SetWindowPos(
+                Handle,
+                new IntPtr(-1),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE
+            )
+        )
+            throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+    }
+
+    void AwaitFrame()
+    {
+        // A reload during startup must not extend the original deadline.
+        if (presented)
+            started = Environment.TickCount64;
+        presented = false;
+        opening++;
+    }
+
+    void ShowPage(bool reset = true)
+    {
+        AwaitFrame();
+        WebUi.Post(web.CoreWebView2, new { type = reset ? "open" : "refit", opening });
+    }
+
+    // Windows can finish rearranging displays after R3, without another button press.
+    void CheckWindow()
+    {
+        try
+        {
+            if (
+                !Visible
+                || WindowState == FormWindowState.Minimized
+                || ForegroundTracker.IsCloaked(Handle)
+            )
+                throw new InvalidOperationException("Keyboard window hidden or cloaked");
+            Fit();
+            if (displayChanged)
+            {
+                displayChanged = false;
+                Raise();
+                if (ready)
+                    ShowPage(reset: false);
+            }
+            if (!presented && Environment.TickCount64 - started >= 5000)
+                throw new TimeoutException($"No keyboard frame at {Bounds}, ready={ready}");
+        }
+        catch (Exception e)
+        {
+            Failed?.Invoke(e);
+        }
+    }
+
     public void Press(string button)
     {
-        Fit(); // the app may have moved to another screen since
-        Post(new { type = "input", button });
-    }
-
-    // Kept until the page is ready (the first opening starts WebView2).
-    void Post(object message)
-    {
-        if (ready)
-            WebUi.Post(web.CoreWebView2, message);
-        else if (waiting.Count < 32)
-            waiting.Add(message);
+        if (presented)
+            WebUi.Post(web.CoreWebView2, new { type = "input", button });
     }
 
     void Fit()
@@ -391,7 +528,7 @@ sealed class KeyboardForm : Form
         var screen =
             window != IntPtr.Zero && window != Handle
                 ? Screen.FromHandle(window)
-                : Screen.PrimaryScreen!;
+                : Screen.FromPoint(Cursor.Position);
         var area = screen.Bounds;
         var height = area.Height * HeightOf1080 / 1080;
         var band = new Rectangle(area.X, area.Bottom - height, area.Width, height);

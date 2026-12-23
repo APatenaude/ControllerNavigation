@@ -2,7 +2,8 @@
 // On-screen keyboard. OnScreenKeyboard shows this page in a window that never takes the focus,
 // over the app in front, and sends it the controller's buttons; what it types goes to that app
 // through Windows input.
-//   From the host: {type:'open'}  {type:'input', button: up|down|left|right|a|x|y|lt|rt|start|tab}
+//   From the host: {type:'open' or 'refit', opening}  {type:'input', button: up|down|left|right|a|x|y|lt|rt|start|tab}
+//   After layout and a frame: {type:'shown', opening}
 //   To the host:   {type:'ready'}  {type:'type', text}  {type:'combo', keys: 'Ctrl+C'}  {type:'close'}
 //                  {type:'down', keys: 'Alt'}  {type:'up', keys: 'Alt'}   (a modifier held in Windows)
 // Three pages: letters, symbols, and Keys (Esc, arrows, F1..F12, the modifier toggles, shortcuts).
@@ -432,6 +433,15 @@ function onHost(m) {
     shift = "off";
     focus = { row: 1, col: 0 };
     render();
+  }
+  if (m.type === "open" || m.type === "refit") {
+    requestAnimationFrame(() => {
+      fit();
+      requestAnimationFrame(() => {
+        if (!document.hidden && kb.getBoundingClientRect().width > 0)
+          send({ type: "shown", opening: m.opening });
+      });
+    });
   } else if (m.type === "input") {
     onButton(m.button);
   }
